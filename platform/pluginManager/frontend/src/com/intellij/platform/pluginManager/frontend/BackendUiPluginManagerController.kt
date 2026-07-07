@@ -267,10 +267,8 @@ class BackendUiPluginManagerController() : UiPluginManagerController {
    * Bridges a suspending RPC call into the non-suspending [UiPluginManagerController] methods.
    * A failed RPC propagates the exception to the caller instead of hanging forever on a deferred
    * that is never completed, and the wait is cancellable when a job or progress indicator is installed.
-   *
-   * The wrapped calls still block the calling thread (possibly the EDT) for a backend round-trip;
-   * they should be migrated to suspending API instead of adding new usages of this bridge.
    */
+  @Deprecated("Blocks the calling thread (possibly the EDT) for a backend round-trip; migrate the caller to the suspending API instead")
   private fun <T> awaitForResult(body: suspend () -> T): T {
     return runBlockingMaybeCancellable { body() }
   }
