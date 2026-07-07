@@ -60,13 +60,18 @@ import com.intellij.util.concurrency.annotations.RequiresEdt
 import com.intellij.util.containers.ContainerUtil
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.StatusText
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.jetbrains.annotations.ApiStatus
 import org.jetbrains.annotations.Nls
 import org.jetbrains.annotations.NonNls
+import org.jetbrains.annotations.VisibleForTesting
 import java.io.IOException
 import java.util.function.Consumer
 import java.util.function.Predicate
@@ -172,15 +177,9 @@ internal class MarketplacePluginsTab @RequiresEdt constructor(
 
       val errorCheckResults = pluginManager.loadErrors(myPluginModel.mySessionId.toString())
       val errors = MyPluginModel.getErrors(errorCheckResults)
-      try {
-        for (query in queries) {
-          val result = pluginManager.executeMarketplaceQuery(query, 18, false)
-          marketplaceData[query] = result
-        }
-      }
-      catch (e: Exception) {
-        LOG.info("Main plugin repository is not available (${e.message}). Please check your network settings.")
-      }
+      marketplaceData.putAll(executeMarketplaceQueries(queries) { query ->
+        pluginManager.executeMarketplaceQuery(query, 18, false)
+      })
       val pluginIds = marketplaceData.flatMap { it.value.getPlugins().map { plugin -> plugin.pluginId } }.toSet() +
                       customRepositoriesMap.flatMap { it.value.map { plugin -> plugin.pluginId } }.toSet()
       val installedPlugins = pluginManager.findInstalledPlugins(pluginIds)
@@ -716,6 +715,35 @@ internal class MarketplacePluginsTab @RequiresEdt constructor(
     private val LOG = Logger.getInstance(MarketplacePluginsTab::class.java)
 
     private const val ITEMS_PER_GROUP = 9
+  }
+}
+
+/**
+ * Runs the Marketplace queries concurrently: on a high-latency connection the tab content
+ * becomes available after one round-trip instead of [queries].size sequential ones.
+ * A failed query is logged and skipped, so the other groups are still shown.
+ */
+@VisibleForTesting
+internal suspend fun executeMarketplaceQueries(
+  queries: List<String>,
+  executeQuery: suspend (String) -> PluginSearchResult,
+): Map<String, PluginSearchResult> {
+  return coroutineScope {
+    queries.map { query ->
+      async {
+        try {
+          query to executeQuery(query)
+        }
+        catch (ce: CancellationException) {
+          throw ce
+        }
+        catch (e: Exception) {
+          Logger.getInstance(MarketplacePluginsTab::class.java)
+            .info("Main plugin repository is not available for '${query}' (${e.message}). Please check your network settings.")
+          null
+        }
+      }
+    }.awaitAll().filterNotNull().toMap()
   }
 }
 

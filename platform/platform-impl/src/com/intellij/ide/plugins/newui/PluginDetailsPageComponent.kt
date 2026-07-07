@@ -83,6 +83,7 @@ import com.intellij.xml.util.XmlStringUtil
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
@@ -205,6 +206,8 @@ class PluginDetailsPageComponent @JvmOverloads constructor(
   private var installedDescriptorForMarketplace: PluginUiModel? = null
 
   private var showComponent: ListPluginComponent? = null
+
+  private var detailsLoadJob: Job? = null
 
   private val customizer: PluginDetailsCustomizer
 
@@ -839,6 +842,11 @@ class PluginDetailsPageComponent @JvmOverloads constructor(
     }
     showComponent = component
 
+    // the user has moved on: an unfinished load for the previous selection must not occupy
+    // the limited details dispatcher and delay the load for the new selection
+    detailsLoadJob?.cancel()
+    detailsLoadJob = null
+
     if (indicator != null) {
       PluginModelFacade.removeProgress(descriptorForActions!!, indicator!!)
       hideProgress()
@@ -929,8 +937,9 @@ class PluginDetailsPageComponent @JvmOverloads constructor(
   private fun doLoad(component: ListPluginComponent, task: suspend () -> Unit) {
     startLoading()
     val coroutineScope = service<CoreUiCoroutineScopeHolder>().coroutineScope
-    coroutineScope.launch(limitedDispatcher) {
+    detailsLoadJob = coroutineScope.launch(limitedDispatcher) {
       task()
+      coroutineContext.ensureActive()
       coroutineScope.launch(Dispatchers.EDT + ModalityState.stateForComponent(component).asContextElement()) {
         if (showComponent == component) {
           stopLoading()
