@@ -25,7 +25,6 @@ import com.intellij.util.concurrency.annotations.RequiresBackgroundThread
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.runBlocking
 import org.jetbrains.annotations.ApiStatus
 import java.util.UUID
 import javax.swing.JComponent
@@ -170,10 +169,11 @@ class UiPluginManager {
     return getController().enableRequiredPlugins(sessionId, pluginId)
   }
 
-  //Not going to block EDT, because no real IO operations are needed
-  @Suppress("RAW_RUN_BLOCKING")
-  fun getCustomRepoTags(): Set<String> {
-    return runBlocking { getController().getCustomRepoTags() }
+  /**
+   * May trigger loading of custom plugin repositories, so it must not be called on the EDT.
+   */
+  suspend fun getCustomRepoTags(): Set<String> {
+    return getController().getCustomRepoTags()
   }
 
   suspend fun getCustomRepositoryPluginMap(): Map<String, List<PluginUiModel>> {
