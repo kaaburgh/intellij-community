@@ -1,7 +1,6 @@
 // Copyright 2000-2026 JetBrains s.r.o. and contributors. Use of this source code is governed by the Apache 2.0 license.
 package com.intellij.ide.plugins
 
-import com.intellij.execution.process.ProcessIOExecutorService
 import com.intellij.featureStatistics.FeatureUsageTracker
 import com.intellij.ide.IdeBundle
 import com.intellij.ide.impl.ProjectUtil
@@ -28,6 +27,7 @@ import com.intellij.ide.plugins.newui.PluginsGroupComponent
 import com.intellij.ide.plugins.newui.PluginsGroupComponentWithProgress
 import com.intellij.ide.plugins.newui.PluginsTab
 import com.intellij.ide.plugins.newui.PluginsViewCustomizer
+import com.intellij.ide.plugins.newui.SearchAttributeValuesCache
 import com.intellij.ide.plugins.newui.SearchPopup
 import com.intellij.ide.plugins.newui.SearchQueryParser
 import com.intellij.ide.plugins.newui.SearchResultPanel
@@ -91,8 +91,8 @@ internal class MarketplacePluginsTab @RequiresEdt constructor(
     }
   }
 
-  private var tagsSorted: List<String>? = null
-  private var vendorsSorted: List<String>? = null
+  private val tagsCache = SearchAttributeValuesCache(scope, load = { loadTags() }, onLoaded = { updateSearchPopupWithLoadedValues() })
+  private val vendorsCache = SearchAttributeValuesCache(scope, load = { loadVendors() }, onLoaded = { updateSearchPopupWithLoadedValues() })
 
   override val detailsPage: PluginDetailsPageComponent = createDetailsPanel(searchListener)
   override val searchPanel: SearchResultPanel = createSearchPanel(selectionListener)
@@ -116,8 +116,8 @@ internal class MarketplacePluginsTab @RequiresEdt constructor(
   }
 
   fun resetCache() {
-    tagsSorted = null
-    vendorsSorted = null
+    tagsCache.reset()
+    vendorsCache.reset()
   }
 
   private fun createMarketplacePanel(eventHandler: MultiSelectionEventHandler): PluginsGroupComponentWithProgress {
@@ -362,14 +362,14 @@ internal class MarketplacePluginsTab @RequiresEdt constructor(
       override fun getValues(attribute: String): List<String>? {
         val word = SearchWords.find(attribute)
         return when (word) {
-          SearchWords.TAG -> getOrCalculateTags()
+          SearchWords.TAG -> tagsCache.getCachedOrScheduleLoad()
           SearchWords.SORT_BY -> listOf(
             MarketplaceTabSearchSortByOptions.DOWNLOADS,
             MarketplaceTabSearchSortByOptions.NAME,
             MarketplaceTabSearchSortByOptions.RATING,
             MarketplaceTabSearchSortByOptions.UPDATE_DATE,
           ).map { sort -> sort.query }
-          SearchWords.VENDOR -> getOrCalculateVendors()
+          SearchWords.VENDOR -> vendorsCache.getCachedOrScheduleLoad()
           SearchWords.REPOSITORY -> RepositoryHelper.getCustomPluginRepositoryHosts()
           SearchWords.INTERNAL, SearchWords.SUGGESTED, SearchWords.STAFF_PICKS, null -> null
         }
@@ -446,50 +446,32 @@ internal class MarketplacePluginsTab @RequiresEdt constructor(
     searchTextField.setHistoryPropertyName("MarketplacePluginsSearchHistory")
   }
 
-  private fun getOrCalculateVendors(): List<String> {
-    if (vendorsSorted == null ||
-        vendorsSorted!!.isEmpty() // FIXME seems like it shouldn't be here...
-    ) {
-      val vendors = LinkedHashSet<String>()
-      try {
-        ProcessIOExecutorService.INSTANCE.submit {
-          vendors.addAll(UiPluginManager.getInstance().getAllVendors())
-        }.get()
-      }
-      catch (e: InterruptedException) {
-        LOG.error("Error while getting vendors from marketplace", e)
-      }
-      catch (e: java.util.concurrent.ExecutionException) {
-        LOG.error("Error while getting vendors from marketplace", e)
-      }
-      vendorsSorted = ArrayList(vendors)
+  private suspend fun loadVendors(): List<String> {
+    return withContext(Dispatchers.IO) {
+      ArrayList(LinkedHashSet(UiPluginManager.getInstance().getAllVendors()))
     }
-    return vendorsSorted!!
   }
 
-  private fun getOrCalculateTags(): List<String> {
-    if (tagsSorted == null ||
-        tagsSorted!!.isEmpty() // FIXME seems like it shouldn't be here...
-    ) {
+  private suspend fun loadTags(): List<String> {
+    return withContext(Dispatchers.IO) {
       val allTags = HashSet<String>()
-      val customRepoTags = UiPluginManager.getInstance().getCustomRepoTags()
-      if (!customRepoTags.isEmpty()) {
-        allTags.addAll(customRepoTags)
-      }
-      try {
-        ProcessIOExecutorService.INSTANCE.submit {
-          allTags.addAll(UiPluginManager.getInstance().getAllPluginsTags())
-        }.get()
-      }
-      catch (e: InterruptedException) {
-        LOG.error("Error while getting tags from marketplace", e)
-      }
-      catch (e: java.util.concurrent.ExecutionException) {
-        LOG.error("Error while getting tags from marketplace", e)
-      }
-      tagsSorted = ContainerUtil.sorted(allTags, String.CASE_INSENSITIVE_ORDER)
+      allTags.addAll(UiPluginManager.getInstance().getCustomRepoTags())
+      allTags.addAll(UiPluginManager.getInstance().getAllPluginsTags())
+      ContainerUtil.sorted(allTags, String.CASE_INSENSITIVE_ORDER)
     }
-    return tagsSorted!!
+  }
+
+  /**
+   * Re-shows the search popup after tag/vendor completion variants have been loaded in the background,
+   * so the popup upgrades from the plain-query state to the attribute-values list.
+   * Skipped when the user has already left the search field.
+   */
+  private suspend fun updateSearchPopupWithLoadedValues() {
+    withContext(Dispatchers.EDT + ModalityState.stateForComponent(searchTextField).asContextElement()) {
+      if (searchTextField.isShowing && searchTextField.textEditor.hasFocus() && !searchTextField.text.isNullOrBlank()) {
+        searchPanel.controller.handleShowPopup()
+      }
+    }
   }
 
   private fun handleSortByOptionSelection(updateAction: MarketplaceSortByAction) {
