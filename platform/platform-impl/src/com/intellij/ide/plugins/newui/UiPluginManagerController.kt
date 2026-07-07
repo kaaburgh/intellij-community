@@ -68,8 +68,8 @@ interface UiPluginManagerController {
   fun isPluginRequiresUltimateButItIsDisabled(sessionId: String, pluginId: PluginId): Boolean
   fun hasPluginRequiresUltimateButItsDisabled(pluginIds: List<PluginId>): Boolean
   fun filterPluginsRequiringUltimateButItsDisabled(pluginIds: List<PluginId>): List<PluginId>
-  fun getAllPluginsTags(): Set<String>
-  fun getAllVendors(): Set<String>
+  suspend fun getAllPluginsTags(): Set<String>
+  suspend fun getAllVendors(): Set<String>
 
   suspend fun loadErrors(sessionId: String): Map<PluginId, CheckErrorsResult>
   suspend fun loadErrors(sessionId: String, pluginIds: List<PluginId>): Map<PluginId, CheckErrorsResult>

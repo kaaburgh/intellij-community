@@ -23,16 +23,14 @@ import com.intellij.openapi.components.Service
 import com.intellij.openapi.components.service
 import com.intellij.openapi.extensions.PluginId
 import com.intellij.openapi.progress.ProgressIndicator
+import com.intellij.openapi.progress.runBlockingMaybeCancellable
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.updateSettings.impl.pluginsAdvertisement.FUSEventSource
 import com.intellij.platform.pluginManager.shared.rpc.PluginInstallerApi
 import com.intellij.platform.pluginManager.shared.rpc.PluginManagerApi
 import com.intellij.platform.project.projectId
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.runBlocking
 import org.jetbrains.annotations.ApiStatus
 import javax.swing.JComponent
 
@@ -235,12 +233,12 @@ class BackendUiPluginManagerController() : UiPluginManagerController {
     return PluginManagerApi.getInstance().loadPluginMetadata(externalPluginId)
   }
 
-  override fun getAllPluginsTags(): Set<String> {
-    return awaitForResult { PluginManagerApi.getInstance().getAllPluginsTags() }
+  override suspend fun getAllPluginsTags(): Set<String> {
+    return PluginManagerApi.getInstance().getAllPluginsTags()
   }
 
-  override fun getAllVendors(): Set<String> {
-    return awaitForResult { PluginManagerApi.getInstance().getAllVendors() }
+  override suspend fun getAllVendors(): Set<String> {
+    return PluginManagerApi.getInstance().getAllVendors()
   }
 
   override suspend fun updateDescriptorsForInstalledPlugins() {
@@ -265,13 +263,14 @@ class BackendUiPluginManagerController() : UiPluginManagerController {
     return this
   }
 
-  @Deprecated("Test method ")
+  /**
+   * Bridges a suspending RPC call into the non-suspending [UiPluginManagerController] methods.
+   * A failed RPC propagates the exception to the caller instead of hanging forever on a deferred
+   * that is never completed, and the wait is cancellable when a job or progress indicator is installed.
+   */
+  @Deprecated("Blocks the calling thread (possibly the EDT) for a backend round-trip; migrate the caller to the suspending API instead")
   private fun <T> awaitForResult(body: suspend () -> T): T {
-    val deferred = CompletableDeferred<T>()
-    service<BackendRpcCoroutineContext>().coroutineScope.launch(Dispatchers.IO) {
-      deferred.complete(body())
-    }
-    return runBlocking { deferred.await() }
+    return runBlockingMaybeCancellable { body() }
   }
 }
 
