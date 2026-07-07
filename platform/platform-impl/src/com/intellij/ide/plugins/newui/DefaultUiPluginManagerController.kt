@@ -484,12 +484,16 @@ object DefaultUiPluginManagerController : UiPluginManagerController {
       .firstOrNull()
   }
 
-  override fun getAllPluginsTags(): Set<String> {
-    return MarketplaceRequests.getInstance().marketplaceTagsSupplier.get()
+  override suspend fun getAllPluginsTags(): Set<String> {
+    return withContext(Dispatchers.IO) {
+      MarketplaceRequests.getInstance().marketplaceTagsSupplier.get()
+    }
   }
 
-  override fun getAllVendors(): Set<String> {
-    return MarketplaceRequests.getInstance().marketplaceVendorsSupplier.get()
+  override suspend fun getAllVendors(): Set<String> {
+    return withContext(Dispatchers.IO) {
+      MarketplaceRequests.getInstance().marketplaceVendorsSupplier.get()
+    }
   }
 
   override suspend fun getPluginInstallationState(pluginId: PluginId): PluginInstallationState {

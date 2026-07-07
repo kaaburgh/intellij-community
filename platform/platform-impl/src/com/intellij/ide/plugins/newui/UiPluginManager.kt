@@ -216,11 +216,11 @@ class UiPluginManager {
     return getController().loadPluginMetadata(externalPluginId)
   }
 
-  fun getAllPluginsTags(): Set<String> {
+  suspend fun getAllPluginsTags(): Set<String> {
     return getController().getAllPluginsTags()
   }
 
-  fun getAllVendors(): Set<String> {
+  suspend fun getAllVendors(): Set<String> {
     return getController().getAllVendors()
   }
 
